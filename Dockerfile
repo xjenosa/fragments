@@ -73,6 +73,12 @@ USER node
 # We run our service on port 8080
 EXPOSE 8080
 
+# Let Docker distinguish a container that is merely up from one that is actually serving.
+# node is already here and has a global fetch, so this costs no extra layer, which
+# installing curl or wget into the image would.
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+  CMD node -e "fetch('http://localhost:8080').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
 # Run node directly rather than through `npm start`. npm would sit between Docker and the
 # server as a parent process, and the SIGTERM that `docker stop` sends would reach npm
 # rather than the server, defeating the graceful shutdown in src/server.js and leaving
