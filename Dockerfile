@@ -10,9 +10,11 @@
 # or -e instead.
 
 # ---------------------------------------------------------------- stage 1: dependencies
-# The full image rather than a slim one, because it carries the toolchain npm needs if a
-# dependency ever has to be built from source. Nothing from this stage ships.
-FROM node:24.12.0 AS dependencies
+# Alpine here, matching the runtime stage below, and that match is now required rather than
+# tidy. `sharp` ships prebuilt native binaries chosen by platform and C library, so a
+# node_modules installed against glibc and copied into a musl image fails to load at
+# startup. Installing on the same base the server runs on is what keeps them compatible.
+FROM node:24.12.0-alpine AS dependencies
 
 WORKDIR /app
 
