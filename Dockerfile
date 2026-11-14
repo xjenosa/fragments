@@ -66,6 +66,10 @@ COPY ./src ./src
 # without it. .dockerignore excludes tests/ and makes an exception for this one path.
 COPY ./tests/.htpasswd ./tests/.htpasswd
 
+# Drop out of root. The base image already provides an unprivileged `node` user, and a
+# process compromised at run time should not also own the filesystem it runs on.
+USER node
+
 # We run our service on port 8080
 EXPOSE 8080
 
