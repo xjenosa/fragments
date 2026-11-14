@@ -5,6 +5,14 @@ const { convert } = require('../../convert');
 const { createErrorResponse } = require('../../response');
 const logger = require('../../logger');
 
+// What to put in Content-Type for the representation we are about to send.
+const contentTypeFor = (fragment, type) => {
+  if (type === fragment.mimeType) {
+    return fragment.type;
+  }
+  return type.startsWith('image/') ? type : `${type}; charset=utf-8`;
+};
+
 /**
  * Get an existing fragment's data for the current user, converted if the Accept header
  * asks for a type we can produce from it.
@@ -42,16 +50,15 @@ module.exports = async (req, res) => {
 
   try {
     const data = await fragment.getData();
-    const body = convert(data, fragment.mimeType, type);
+    const body = await convert(data, fragment.mimeType, type);
 
     logger.debug({ id, from: fragment.mimeType, to: type }, 'returning fragment data');
 
     // The stored type is returned as stored, keeping any charset the client sent at
-    // creation. A conversion is ours to describe, and everything we convert to is text.
-    res.setHeader(
-      'Content-Type',
-      type === fragment.mimeType ? fragment.type : `${type}; charset=utf-8`
-    );
+    // creation. A conversion is ours to describe: text gets a charset, an image does not,
+    // because charset is meaningless on binary data and some clients treat it as a reason
+    // to decode the body as text.
+    res.setHeader('Content-Type', contentTypeFor(fragment, type));
     // The body depends on the request's Accept header, so caches must key on it too.
     res.setHeader('Vary', 'Accept');
     res.status(200).send(body);
