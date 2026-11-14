@@ -1,0 +1,42 @@
+# Keep the build context small, and keep secrets out of the image entirely.
+#
+# Everything reachable below the Dockerfile is sent to the daemon unless it is listed
+# here. Anything not needed to run the server does not belong in the image.
+
+# Secrets and machine-local configuration. .env holds the Cognito settings and will hold
+# more later. It must never reach an image, which is why the service reads it at run time.
+.env
+.env.*
+env.jest
+
+# Dependencies are installed inside the image. A node_modules built on Windows can contain
+# binaries that will not run on the image's Linux.
+node_modules/
+
+# Generated output
+coverage/
+*.tgz
+
+# Tests and their fixtures. The image runs the server, it does not run the suite. The one
+# exception is tests/.htpasswd, the Basic Auth user list the service reads at startup when
+# HTPASSWD_FILE is set. The `!` re-includes that single path after the directory above has
+# excluded it, so the suite stays out of the build context and only the config file goes in.
+# The two accounts in it are the course's dummy test users, not real credentials.
+tests/
+!tests/.htpasswd
+
+# Tooling and editor configuration, none of which the server reads
+.github/
+.vscode/
+eslint.config.mjs
+jest.config.js
+.prettierrc
+.prettierignore
+
+# Git metadata
+.git/
+.gitignore
+.gitattributes
+
+# Local instruction, not part of the service
+CLAUDE.md
