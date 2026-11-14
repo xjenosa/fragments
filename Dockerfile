@@ -1,13 +1,36 @@
 # Dockerfile for the fragments microservice.
 #
-# Builds an image that runs the service on port 8080. The Cognito configuration is
-# deliberately not baked in: it differs per environment and one of the two values is an
-# account identifier, so it arrives at run time through --env-file or -e instead.
+# Two stages. The first installs production dependencies against the full Node image. The
+# second copies only the resulting node_modules and the source into a minimal runtime, so
+# npm, the build toolchain and the package cache never ship. That is the difference between
+# a 1.64 GB image and a 239 MB one.
+#
+# The Cognito configuration is deliberately not baked in: it differs per environment and one
+# of the two values is an account identifier, so it arrives at run time through --env-file
+# or -e instead.
 
-# Pin an exact node version rather than a floating tag like `lts`, so the image is built
-# against the same runtime the project is developed on and a rebuild months from now
-# produces the same thing.
-FROM node:24.12.0
+# ---------------------------------------------------------------- stage 1: dependencies
+# The full image rather than a slim one, because it carries the toolchain npm needs if a
+# dependency ever has to be built from source. Nothing from this stage ships.
+FROM node:24.12.0 AS dependencies
+
+WORKDIR /app
+
+# Copy the manifests on their own, before the source. Docker caches this layer and the
+# install below, so editing a source file does not reinstall every dependency.
+COPY package.json package-lock.json ./
+
+# `npm ci` rather than `npm install`: it installs exactly what the lockfile pins and fails
+# if the lockfile and package.json disagree, instead of quietly resolving something new
+# inside the image. Dev dependencies are test and lint tooling, none of which runs here.
+RUN npm ci --omit=dev
+
+# -------------------------------------------------------------------- stage 2: runtime
+# Alpine rather than Debian slim: 239 MB against 336 MB, measured. Alpine links against
+# musl rather than glibc, which breaks native addons compiled against glibc in stage 1.
+# Every production dependency here is pure JavaScript, so there is nothing to break. Check
+# that again before adding a dependency that ships a binding.
+FROM node:24.12.0-alpine AS runtime
 
 LABEL maintainer="Maximilian Ali"
 LABEL description="Fragments node.js microservice"
@@ -23,17 +46,17 @@ ENV NPM_CONFIG_LOGLEVEL=warn
 # https://docs.npmjs.com/cli/v11/using-npm/config#color
 ENV NPM_CONFIG_COLOR=false
 
-# Use /app as our working directory
+# NODE_ENV is deliberately NOT set to production. src/auth/index.js refuses to select the
+# Basic Auth strategy when NODE_ENV is production, so setting it here would make every
+# `--env-file env.jest` run die with "no authorization configuration found", including the
+# integration tests. A deployment that wants it can set it at run time, alongside Cognito.
+
 WORKDIR /app
 
-# Copy the manifests on their own, before the source. Docker caches this layer and the
-# install below, so editing a source file does not reinstall every dependency.
-COPY package.json package-lock.json ./
+# Only the installed tree crosses over from stage 1. npm and its cache stay behind.
+COPY --from=dependencies /app/node_modules ./node_modules
 
-# `npm ci` rather than `npm install`: it installs exactly what the lockfile pins and fails
-# if the lockfile and package.json disagree, instead of quietly resolving something new
-# inside the image. Dev dependencies are test and lint tooling, none of which runs here.
-RUN npm ci --omit=dev
+COPY package.json ./
 
 # Copy src to /app/src/
 COPY ./src ./src
