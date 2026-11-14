@@ -67,17 +67,21 @@ COPY ./src ./src
 COPY ./tests/.htpasswd ./tests/.htpasswd
 
 # Drop out of root. The base image already provides an unprivileged `node` user, and a
-# process compromised at run time should not also own the filesystem it runs on.
-USER node
+# process compromised at run time should not also own the filesystem it runs on. Given as
+# the uid rather than the name, because a name only resolves against the image's own
+# /etc/passwd and not against a host checking who owns a mounted file. Hadolint DL3066.
+USER 1000
 
 # We run our service on port 8080
 EXPOSE 8080
 
 # Let Docker distinguish a container that is merely up from one that is actually serving.
 # node is already here and has a global fetch, so this costs no extra layer, which
-# installing curl or wget into the image would.
+# installing curl or wget into the image would. JSON form, so no shell is involved, which
+# is Hadolint DL3025. That means PORT has to be read in JavaScript rather than expanded by
+# a shell, so that overriding it at run time does not leave the check probing 8080.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD node -e "fetch('http://localhost:8080').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+  CMD ["node", "-e", "fetch('http://localhost:' + (process.env.PORT || 8080)).then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 
 # Run node directly rather than through `npm start`. npm would sit between Docker and the
 # server as a parent process, and the SIGTERM that `docker stop` sends would reach npm
