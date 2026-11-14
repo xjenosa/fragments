@@ -5,7 +5,7 @@
   "description": "Fragments back-end API",
   "scripts": {
     "test": "jest -c jest.config.js --runInBand --",
-    "lint": "eslint \"./src/**/*.js\"",
+    "lint": "eslint \"./src/**/*.js\" \"tests/**/*.js\"",
     "start": "node src/index.js",
     "dev": "nodemon --watch src --exec \"node --env-file=.env.debug src/index.js\"",
     "debug": "nodemon --watch src --exec \"node --env-file=.env.debug --inspect=0.0.0.0:9229 src/index.js\"",
