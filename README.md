@@ -1,163 +1,113 @@
-# Fragments
+# fragments
 
-Back-end microservice API for CCP555 (Cloud Computing for Programmers), Seneca Polytechnic.
+A REST API that stores, retrieves and converts small pieces of data called fragments: plain
+text, Markdown, HTML, CSV, JSON, YAML and images. Every fragment belongs to the user who
+created it, and nobody else can read it.
 
-The service is a Node.js REST API built with [Express](https://expressjs.com/). It currently
-exposes a single health check route, and will grow over the term to store and convert
-"fragments" of user data.
+I built this for CCP555, Cloud Computing for Programmers, at Seneca Polytechnic. It ran on AWS
+as a container on ECS Fargate behind an Application Load Balancer. Those AWS resources were
+removed when the course ended, so there is no live address, but the whole service runs locally
+with the commands below.
 
-## Requirements
+## What it does
 
-| Tool    | Version           | Notes                                      |
-| ------- | ----------------- | ------------------------------------------ |
-| Node.js | 24.x (Active LTS) | The scripts rely on `--env-file`, Node 22+ |
-| npm     | 11.x              | Ships with Node                            |
-| curl    | any               | In PowerShell type `curl.exe`, not `curl`  |
-| jq      | 1.8+              | Used to pretty-print JSON responses        |
+- **Stores fragments per user.** The data goes to Amazon S3 and the metadata to DynamoDB, both
+  keyed by owner and fragment id. Without AWS settings it falls back to an in-memory store.
+- **Authenticates every request.** Amazon Cognito bearer tokens in production, HTTP Basic Auth
+  for local development and tests. An email address is never stored, only its SHA-256 hash,
+  which is the owner id.
+- **Converts on the way out.** Ask for another type in the `Accept` header and the fragment is
+  converted for that response. The stored bytes never change.
 
-### First-time setup
+| Method   | Route                        | Purpose                                         |
+| -------- | ---------------------------- | ----------------------------------------------- |
+| `GET`    | `/`                          | Health check, no authentication                 |
+| `POST`   | `/v1/fragments`              | Create a fragment from the raw body, up to 5 MB |
+| `GET`    | `/v1/fragments`              | List fragment ids, or metadata with `?expand=1` |
+| `GET`    | `/v1/fragments/:id`          | Return the data, converted if `Accept` asks     |
+| `GET`    | `/v1/fragments/:id/metadata` | Return the metadata                             |
+| `PUT`    | `/v1/fragments/:id`          | Replace the data. The type cannot change        |
+| `DELETE` | `/v1/fragments/:id`          | Delete the data and the metadata                |
+
+| Stored as                  | Can be returned as                                   |
+| -------------------------- | ---------------------------------------------------- |
+| `text/plain`               | `text/plain`                                         |
+| `text/markdown`            | `text/markdown`, `text/html`, `text/plain`           |
+| `text/html`                | `text/html`, `text/plain`                            |
+| `text/csv`                 | `text/csv`, `text/plain`, `application/json`         |
+| `application/json`         | `application/json`, `application/yaml`, `text/plain` |
+| `application/yaml`         | `application/yaml`, `text/plain`                     |
+| PNG, JPEG, WebP, AVIF, GIF | Any of those five image types                        |
+
+## Built with
+
+- **Server:** Node.js 24, Express 5, Helmet, CORS, structured JSON logs with Pino
+- **Auth:** Passport, with `aws-jwt-verify` for Cognito and `http-auth` for Basic Auth
+- **Storage:** AWS SDK v3 for S3 and DynamoDB
+- **Conversion:** sharp for images, markdown-it, csv-parse, js-yaml
+- **Tests:** Jest and Supertest for 291 unit tests at 99% coverage, and Hurl for integration
+  tests against mock S3 (MiniStack) and DynamoDB Local
+- **Containers:** a multi-stage Alpine Dockerfile that runs as a non-root user with a health
+  check, and Docker Compose for the local stack
+- **CI/CD:** GitHub Actions. Every push to `main` runs ESLint, Hadolint, the unit tests and the
+  integration tests, then publishes the image to Docker Hub. A version tag pushes the image to
+  Amazon ECR and deploys it to ECS
+- **AWS:** ECS Fargate, Application Load Balancer, ECR, S3, DynamoDB, Cognito, CloudWatch Logs
+
+## How to run it
+
+Each option below serves the API on `localhost:8080` and signs in with a test user from
+`tests/.htpasswd`. In PowerShell, type `curl.exe` instead of `curl`.
+
+**Quickest, from the published image.** Needs only Docker. Storage is in memory.
 
 ```sh
-git clone git@github.com:xjenosa/fragments.git
+docker run --rm -p 8080:8080 -e HTPASSWD_FILE=tests/.htpasswd xjenosa/fragments
+```
+
+**Full local stack, with mock S3 and DynamoDB.** Needs Docker and the AWS CLI. The script
+creates the bucket and the table in the local mocks, never in a real AWS account. On Windows,
+run it from Git Bash.
+
+```sh
+git clone https://github.com/xjenosa/fragments.git
 cd fragments
+docker compose up -d --build
+./scripts/local-aws-setup.sh
+```
+
+**From source, without Docker.** Needs Node.js 24. The two env files are in the repo and select
+Basic Auth and readable logs. Plain `npm start` stops with an error, because the server refuses
+to run without an auth configuration.
+
+```sh
 npm install
+node --env-file=env.jest --env-file=.env.debug src/index.js
 ```
 
-## npm Scripts
-
-Run these from the project root.
-
-### `npm run lint`
-
-Runs ESLint over everything in `src/`. It must report zero problems before you commit.
+Then try it:
 
 ```sh
-npm run lint
+curl localhost:8080
+
+curl -i -u test-user1@fragments-testing.com:test-password1 -H "Content-Type: text/markdown" -d "# Hello" localhost:8080/v1/fragments
+
+curl -u test-user1@fragments-testing.com:test-password1 -H "Accept: text/html" localhost:8080/v1/fragments/<id>
 ```
 
-### `npm start`
+The first call is the health check. The second creates a Markdown fragment and answers `201`
+with its id and a `Location` header. The third reads it back as HTML.
 
-Starts the server normally on port `8080`. Log level is `info`, and logs are emitted as
-single-line JSON, which is what we want in a cloud environment.
+To run the tests:
 
 ```sh
-npm start
+npm install
+npm test                  # unit tests
+npm run test:integration  # needs the full local stack running
 ```
 
-### `npm run dev`
+## Deployment files
 
-Starts the server with Node's `--watch` flag, so it restarts automatically whenever a file in
-`src/` changes. Loads `.env.debug`, which sets the log level to `debug`. At `debug` level the
-logger switches to `pino-pretty`, so output is colorized and human readable instead of JSON.
-
-```sh
-npm run dev
-```
-
-### `npm run debug`
-
-Same as `dev`, but also starts the Node inspector on port `9229` so a debugger can attach.
-
-```sh
-npm run debug
-```
-
-## Debugging in VSCode
-
-1. Open the `fragments` folder directly in VSCode. Do not open a parent folder, or the
-   settings in `.vscode/` will not apply.
-2. Set a breakpoint, for example on the `res.status(200).json({` line in `src/app.js`.
-3. Open the Run and Debug panel and start **Debug via npm run debug**. That configuration
-   lives in `.vscode/launch.json`.
-4. Hit the server with `curl localhost:8080` or load it in a browser. The breakpoint triggers.
-
-Use `CTRL + C` to stop any of the running scripts.
-
-## Checking the server works
-
-Start the server, then in a second terminal:
-
-```sh
-# Pretty-printed JSON body. Use curl.exe in PowerShell.
-curl -s localhost:8080 | jq
-
-# Response headers, to confirm Cache-Control and CORS are set
-curl -i localhost:8080
-```
-
-A healthy server returns HTTP 200 and a body like this:
-
-```json
-{
-  "status": "ok",
-  "description": "fragments service running",
-  "author": "Maximilian Ali",
-  "githubUrl": "https://github.com/xjenosa/fragments",
-  "version": "0.0.1",
-  "timestamp": "2026-09-09T22:53:17.159Z"
-}
-```
-
-Any unknown route returns HTTP 404 with a structured error body:
-
-```json
-{ "status": "error", "error": { "message": "not found", "code": 404 } }
-```
-
-## Environment Variables
-
-| Variable              | Default | Purpose                                                   |
-| --------------------- | ------- | --------------------------------------------------------- |
-| `PORT`                | `8080`  | Port the server listens on                                |
-| `FRAGMENTS_LOG_LEVEL` | `info`  | One of `fatal`, `error`, `warn`, `info`, `debug`, `trace` |
-| `API_URL`             | request host | Base URL used to build the `Location` header on `POST /v1/fragments` |
-
-Auth is configured by environment too, and exactly one of the two must be present.
-`AWS_COGNITO_POOL_ID` with `AWS_COGNITO_CLIENT_ID` selects Cognito. `HTPASSWD_FILE` selects HTTP
-Basic Auth, which is refused when `NODE_ENV=production`. Setting both, or neither, stops the
-server at startup rather than letting it run with an auth story nobody chose.
-
-`API_URL` matters once the server is not the host the client typed. On EC2 the request arrives
-with the instance's own hostname, which is usually right, but behind a proxy or load balancer it
-is not, and the `Location` header would point somewhere the client cannot reach.
-
-`.env.debug` holds the development values and is committed on purpose, because it contains no
-secrets and the `dev` and `debug` scripts fail without it. Never put credentials in it.
-
-## Project Structure
-
-```
-fragments/
-├── .env.debug           # dev-only env vars, loaded by the dev/debug scripts
-├── .prettierrc          # formatting rules
-├── .vscode/
-│   ├── launch.json      # VSCode debugger configuration
-│   └── settings.json    # format-on-save, LF line endings, 2-space indent
-├── eslint.config.mjs    # lint rules
-├── src/
-│   ├── app.js           # express app, middleware, and routes
-│   ├── hash.js          # sha256 of a user's email, used as the fragment ownerId
-│   ├── logger.js        # shared pino logger instance
-│   ├── response.js      # success and error response shapes
-│   ├── server.js        # starts the server, handles graceful shutdown
-│   ├── auth/
-│   │   ├── auth-middleware.js  # runs a passport strategy, then hashes the email
-│   │   ├── basic-auth.js       # HTTP Basic Auth, for testing only
-│   │   ├── cognito.js          # Cognito JWT bearer tokens
-│   │   └── index.js            # picks one strategy from the environment
-│   ├── model/
-│   │   ├── fragment.js         # the Fragment class
-│   │   └── data/               # storage backends, in-memory for now
-│   └── routes/
-│       ├── index.js            # health check, mounts /v1 behind auth
-│       └── api/                # GET, GET by id and POST for fragments
-└── tests/
-    ├── .htpasswd        # test users for Basic Auth
-    └── unit/            # jest suites, one per source area
-```
-
-## Notes to self
-
-- Commit with explicit paths. Avoid `git add .`, since this course involves secrets that must
-  never reach git.
-- `logger.debug()` replaces `console.log()`. Never log anything that identifies a person.
+`fragments-definition.json`, `scripts/ecs-up.sh` and `.github/workflows/cd.yml` name the AWS
+resources of my course account, which no longer exist. They are kept to show how the deployment
+worked.
