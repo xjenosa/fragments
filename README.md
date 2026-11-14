@@ -91,7 +91,7 @@ A healthy server returns HTTP 200 and a body like this:
 {
   "status": "ok",
   "description": "fragments service running",
-  "author": "xjenosa",
+  "author": "Maximilian Ali",
   "githubUrl": "https://github.com/xjenosa/fragments",
   "version": "0.0.1",
   "timestamp": "2026-09-09T22:53:17.159Z"
