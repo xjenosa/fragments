@@ -25,6 +25,11 @@ coverage/
 tests/
 !tests/.htpasswd
 
+# Local orchestration. docker-compose.yml runs this image alongside the mock AWS
+# services, so it is strictly outside the image, and feeding it back into its own
+# build context would be circular.
+docker-compose.yml
+
 # Tooling and editor configuration, none of which the server reads
 .github/
 .vscode/

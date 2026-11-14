@@ -1,0 +1,56 @@
+# Runs the service and the two mock AWS services it will talk to.
+#
+# A Dockerfile says how to build one image. This file says how to run a set of
+# containers together, which is the part the Dockerfile deliberately says nothing
+# about: ports, configuration, and which other containers each one can reach.
+#
+# Everything here is local development and testing. Nothing in this file is used
+# by CI or by the deployed server, and nothing in it is a secret.
+
+services:
+  # Fragments microservice API server
+  fragments:
+    # Without an init process, the server runs as pid 1, where the kernel gives it
+    # no default signal handlers and it cannot reap orphaned children. tini fixes both.
+    init: true
+    # Build from the Dockerfile in this directory rather than pulling a published
+    # image, so a local source change can be tested with --build.
+    build: .
+    environment:
+      - API_URL=http://localhost:8080
+      # Basic Auth rather than Cognito. The two are mutually exclusive and the
+      # server refuses to start if both are configured, which is the whole reason
+      # this file sets the environment explicitly instead of inheriting a local .env.
+      - HTPASSWD_FILE=tests/.htpasswd
+      - FRAGMENTS_LOG_LEVEL=${FRAGMENTS_LOG_LEVEL:-info}
+      - AWS_REGION=us-east-1
+      # Service names, not localhost. Inside the compose network each container
+      # resolves the others by service name, and localhost would be the container
+      # itself. These are unused until the S3 and DynamoDB backends land.
+      - AWS_S3_ENDPOINT_URL=http://ministack:4566
+      - AWS_DYNAMODB_ENDPOINT_URL=http://dynamodb-local:8000
+      # Created by scripts/local-aws-setup.sh before the server can use them.
+      - AWS_S3_BUCKET_NAME=${AWS_S3_BUCKET_NAME:-fragments}
+      - AWS_DYNAMODB_TABLE_NAME=${AWS_DYNAMODB_TABLE_NAME:-fragments}
+    ports:
+      - '8080:8080'
+
+  # DynamoDB Local, see: https://hub.docker.com/r/amazon/dynamodb-local
+  dynamodb-local:
+    image: amazon/dynamodb-local
+    ports:
+      - '8000:8000'
+    # In memory rather than on disk, so every run starts from a known empty state
+    # and nothing survives a `docker compose down` to confuse the next one.
+    command: ['-jar', 'DynamoDBLocal.jar', '-inMemory']
+
+  # MiniStack for S3, see https://ministack.org/docs/
+  ministack:
+    image: ministackorg/ministack
+    ports:
+      - '4566:4566'
+    environment:
+      # Only S3. DynamoDB is mocked by Amazon's own image above, which is closer
+      # to the real service than a third party reimplementation of it.
+      - SERVICES=s3
+      - MINISTACK_REGION=us-east-1
