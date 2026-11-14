@@ -80,9 +80,9 @@ class Fragment {
       return fragments;
     }
 
-    // Expanded results come back as the raw JSON the backend stored, so they have to be
-    // parsed and rebuilt before a caller can use them as fragments.
-    return fragments.map((fragment) => new Fragment(JSON.parse(fragment)));
+    // Every strategy returns plain objects here, whatever it stored, so they only have to
+    // be rebuilt into instances or the caller loses every method on the class.
+    return fragments.map((fragment) => new Fragment(fragment));
   }
 
   /**

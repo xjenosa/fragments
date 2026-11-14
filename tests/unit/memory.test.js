@@ -111,10 +111,12 @@ describe('memory', () => {
       expect(await listFragments('c2')).toEqual(['1', '2']);
     });
 
-    test('returns full serialized fragments when expanded', async () => {
+    test('returns full fragment objects when expanded', async () => {
       const fragment = { ownerId: 'c3', id: '1', type: 'text/plain', size: 0 };
       await writeFragment(fragment);
-      expect(await listFragments('c3', true)).toEqual([JSON.stringify(fragment)]);
+      // Objects rather than the JSON this strategy stores, so that every strategy answers
+      // with the same shape.
+      expect(await listFragments('c3', true)).toEqual([fragment]);
     });
 
     test('does not return another owner fragments', async () => {
