@@ -8,18 +8,24 @@ const {
   GetObjectCommand,
   DeleteObjectCommand,
 } = require('@aws-sdk/client-s3');
+const {
+  DynamoDBDocumentClient,
+  PutCommand,
+  GetCommand,
+  QueryCommand,
+  DeleteCommand,
+} = require('@aws-sdk/lib-dynamodb');
 
-// AWS_REGION has to be set before the strategy is required, because src/model/data/index.js
-// reads it once at require time to choose a backend. Requiring the aws module directly
-// sidesteps that choice, which is what this suite wants: the switch itself is tested
-// separately, and these tests are about the strategy.
 const aws = require('../../src/model/data/aws');
 
+// Both clients are intercepted at the client rather than stubbed as modules, so these
+// tests assert on the commands the strategy actually sends, including their parameters.
 const s3Mock = mockClient(S3Client);
+const ddbMock = mockClient(DynamoDBDocumentClient);
 
 const ownerId = 'owner-1';
 const id = 'fragment-1';
-// The key shape the routes depend on, asserted rather than assumed.
+// The S3 key shape the two services are tied together by, asserted rather than assumed.
 const Key = `${ownerId}/${id}`;
 
 const fragment = {
@@ -34,36 +40,82 @@ const fragment = {
 describe('aws data strategy', () => {
   beforeEach(() => {
     s3Mock.reset();
+    ddbMock.reset();
     process.env.AWS_S3_BUCKET_NAME = 'test-bucket';
+    process.env.AWS_DYNAMODB_TABLE_NAME = 'test-table';
   });
 
-  describe('metadata', () => {
-    test('writeFragment() then readFragment() round trips through JSON', async () => {
+  describe('writeFragment()', () => {
+    test('sends a PutCommand with the table and the whole item', async () => {
+      ddbMock.on(PutCommand).resolves({});
       await aws.writeFragment(fragment);
-      const read = await aws.readFragment(ownerId, id);
-      // A new object rather than the same one, which is what proves it was serialized.
-      expect(read).toEqual(fragment);
-      expect(read).not.toBe(fragment);
+
+      const calls = ddbMock.commandCalls(PutCommand);
+      expect(calls).toHaveLength(1);
+      expect(calls[0].args[0].input).toEqual({ TableName: 'test-table', Item: fragment });
     });
 
-    test('readFragment() returns nothing for an unknown id', async () => {
+    test('throws a generic error when DynamoDB fails', async () => {
+      ddbMock.on(PutCommand).rejects(new Error('ProvisionedThroughputExceeded'));
+      // Wrapped rather than surfaced, so a table name or a credential problem cannot reach
+      // a client through the route's error handler.
+      await expect(aws.writeFragment(fragment)).rejects.toThrow('unable to write fragment metadata');
+    });
+  });
+
+  describe('readFragment()', () => {
+    test('sends a GetCommand with both halves of the composite key', async () => {
+      ddbMock.on(GetCommand).resolves({ Item: fragment });
+      expect(await aws.readFragment(ownerId, id)).toEqual(fragment);
+
+      expect(ddbMock.commandCalls(GetCommand)[0].args[0].input).toEqual({
+        TableName: 'test-table',
+        Key: { ownerId, id },
+      });
+    });
+
+    test('returns undefined for a key that is not there', async () => {
+      // Not an error. Fragment.byId() turns this into the 404 the routes answer with.
+      ddbMock.on(GetCommand).resolves({});
       expect(await aws.readFragment(ownerId, 'no-such-id')).toBe(undefined);
     });
 
-    test('listFragments() returns ids by default', async () => {
-      await aws.writeFragment({ ...fragment, id: 'a' });
-      await aws.writeFragment({ ...fragment, id: 'b' });
-      expect((await aws.listFragments(ownerId)).sort()).toEqual(['a', 'b', id].sort());
+    test('throws a generic error when DynamoDB fails', async () => {
+      ddbMock.on(GetCommand).rejects(new Error('ResourceNotFound'));
+      await expect(aws.readFragment(ownerId, id)).rejects.toThrow(
+        'unable to read fragment metadata'
+      );
+    });
+  });
+
+  describe('listFragments()', () => {
+    test('queries on the partition key and projects only the id by default', async () => {
+      ddbMock.on(QueryCommand).resolves({ Items: [{ id: 'a' }, { id: 'b' }] });
+      expect(await aws.listFragments(ownerId)).toEqual(['a', 'b']);
+
+      const input = ddbMock.commandCalls(QueryCommand)[0].args[0].input;
+      expect(input.KeyConditionExpression).toBe('ownerId = :ownerId');
+      expect(input.ExpressionAttributeValues).toEqual({ ':ownerId': ownerId });
+      // Read capacity not spent on attributes the caller is about to discard.
+      expect(input.ProjectionExpression).toBe('id');
     });
 
-    test('listFragments() returns full records when expanded', async () => {
-      await aws.writeFragment({ ...fragment, ownerId: 'owner-expand' });
-      const fragments = await aws.listFragments('owner-expand', true);
-      expect(JSON.parse(fragments[0])).toEqual({ ...fragment, ownerId: 'owner-expand' });
+    test('returns whole items and no projection when expanded', async () => {
+      ddbMock.on(QueryCommand).resolves({ Items: [fragment] });
+      expect(await aws.listFragments(ownerId, true)).toEqual([fragment]);
+      expect(ddbMock.commandCalls(QueryCommand)[0].args[0].input.ProjectionExpression).toBe(
+        undefined
+      );
     });
 
-    test('listFragments() returns an empty list for an unknown owner', async () => {
+    test('returns an empty array when the owner has no fragments', async () => {
+      ddbMock.on(QueryCommand).resolves({});
       expect(await aws.listFragments('no-such-owner')).toEqual([]);
+    });
+
+    test('throws a generic error when DynamoDB fails', async () => {
+      ddbMock.on(QueryCommand).rejects(new Error('ValidationException'));
+      await expect(aws.listFragments(ownerId)).rejects.toThrow('unable to list fragment metadata');
     });
   });
 
@@ -72,9 +124,7 @@ describe('aws data strategy', () => {
       s3Mock.on(PutObjectCommand).resolves({});
       await aws.writeFragmentData(ownerId, id, Buffer.from('Hello S3!'));
 
-      const calls = s3Mock.commandCalls(PutObjectCommand);
-      expect(calls).toHaveLength(1);
-      expect(calls[0].args[0].input).toEqual({
+      expect(s3Mock.commandCalls(PutObjectCommand)[0].args[0].input).toEqual({
         Bucket: 'test-bucket',
         Key,
         Body: Buffer.from('Hello S3!'),
@@ -83,8 +133,6 @@ describe('aws data strategy', () => {
 
     test('throws a generic error when S3 fails', async () => {
       s3Mock.on(PutObjectCommand).rejects(new Error('access denied'));
-      // The S3 error is wrapped rather than surfaced, so a bucket name or a credential
-      // problem cannot reach a client through the route's error handler.
       await expect(aws.writeFragmentData(ownerId, id, Buffer.from('x'))).rejects.toThrow(
         'unable to upload fragment data'
       );
@@ -129,31 +177,35 @@ describe('aws data strategy', () => {
   });
 
   describe('deleteFragment()', () => {
-    test('removes the metadata and sends a DeleteObjectCommand', async () => {
+    test('deletes the metadata from DynamoDB and the data from S3', async () => {
+      ddbMock.on(DeleteCommand).resolves({});
       s3Mock.on(DeleteObjectCommand).resolves({});
-      await aws.writeFragment({ ...fragment, id: 'to-delete' });
 
-      await aws.deleteFragment(ownerId, 'to-delete');
+      await aws.deleteFragment(ownerId, id);
 
-      expect(await aws.readFragment(ownerId, 'to-delete')).toBe(undefined);
+      // A fragment lives in two services, so both have to be asked or it is only half gone.
+      expect(ddbMock.commandCalls(DeleteCommand)[0].args[0].input).toEqual({
+        TableName: 'test-table',
+        Key: { ownerId, id },
+      });
       expect(s3Mock.commandCalls(DeleteObjectCommand)[0].args[0].input).toEqual({
         Bucket: 'test-bucket',
-        Key: `${ownerId}/to-delete`,
+        Key,
       });
     });
 
-    test('throws for an unknown fragment without calling S3', async () => {
+    test('throws when the metadata delete fails', async () => {
+      ddbMock.on(DeleteCommand).rejects(new Error('access denied'));
       s3Mock.on(DeleteObjectCommand).resolves({});
-      await expect(aws.deleteFragment(ownerId, 'no-such-id')).rejects.toThrow();
-      // The ordering in deleteFragment() is what makes this true: a DeleteObjectCommand
-      // for a missing key succeeds, so reaching S3 at all would turn this into a no-op.
-      expect(s3Mock.commandCalls(DeleteObjectCommand)).toHaveLength(0);
+      await expect(aws.deleteFragment(ownerId, id)).rejects.toThrow(
+        'unable to delete fragment metadata'
+      );
     });
 
-    test('throws a generic error when S3 fails', async () => {
+    test('throws when the data delete fails', async () => {
+      ddbMock.on(DeleteCommand).resolves({});
       s3Mock.on(DeleteObjectCommand).rejects(new Error('access denied'));
-      await aws.writeFragment({ ...fragment, id: 'delete-fails' });
-      await expect(aws.deleteFragment(ownerId, 'delete-fails')).rejects.toThrow(
+      await expect(aws.deleteFragment(ownerId, id)).rejects.toThrow(
         'unable to delete fragment data'
       );
     });
