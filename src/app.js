@@ -22,8 +22,10 @@ app.use(pino);
 // Use helmet security middleware
 app.use(helmet());
 
-// Use CORS middleware so we can make requests across origins
-app.use(cors());
+// Use CORS middleware so we can make requests across origins. Location has to be named
+// explicitly: a cross-origin response only exposes a short list of headers to JavaScript,
+// and Location is not on it, so fragments-ui would read it back as null.
+app.use(cors({ exposedHeaders: ['Location'] }));
 
 // Set up our passport authentication middleware
 passport.use(authenticate.strategy());

@@ -130,6 +130,18 @@ describe('POST /v1/fragments', () => {
     });
   });
 
+  test('the Location header is exposed to cross-origin callers', async () => {
+    // Without this, fragments-ui reads res.headers.get('Location') as null, because a
+    // cross-origin response only exposes a fixed short list of headers to JavaScript.
+    const res = await request(app)
+      .post('/v1/fragments')
+      .auth(user, password)
+      .set('Content-Type', 'text/plain')
+      .send('hello');
+
+    expect(res.headers['access-control-expose-headers']).toContain('Location');
+  });
+
   describe('unsupported types', () => {
     test('an unsupported Content-Type is rejected with 415', async () => {
       const res = await request(app)
