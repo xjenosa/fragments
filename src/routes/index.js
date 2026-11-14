@@ -7,6 +7,7 @@ const { version, author } = require('../../package.json');
 
 // Our authentication middleware
 const { authenticate } = require('../auth');
+const { createSuccessResponse } = require('../response');
 
 // Create a router that we can use to mount our API
 const router = express.Router();
@@ -28,14 +29,15 @@ router.get('/', (req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
 
   // Send a 200 'OK' response with info about our repo
-  res.status(200).json({
-    status: 'ok',
-    description: 'fragments service running',
-    author,
-    githubUrl: 'https://github.com/xjenosa/fragments',
-    version,
-    timestamp: new Date().toISOString(),
-  });
+  res.status(200).json(
+    createSuccessResponse({
+      description: 'fragments service running',
+      author,
+      githubUrl: 'https://github.com/xjenosa/fragments',
+      version,
+      timestamp: new Date().toISOString(),
+    })
+  );
 });
 
 module.exports = router;
