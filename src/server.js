@@ -20,5 +20,15 @@ const server = stoppable(
   })
 );
 
+// `stoppable` gives us server.stop(), which stops accepting new connections and waits
+// for in-flight ones to finish. Nothing calls it unless we wire it to the signals that
+// actually terminate the process, so without this the listener can outlive its parent.
+['SIGINT', 'SIGTERM'].forEach((signal) => {
+  process.on(signal, () => {
+    logger.info({ signal }, 'shutting down');
+    server.stop(() => process.exit(0));
+  });
+});
+
 // Export our server instance so other parts of our code can access it if necessary.
 module.exports = server;
