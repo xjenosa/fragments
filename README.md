@@ -110,6 +110,16 @@ Any unknown route returns HTTP 404 with a structured error body:
 | --------------------- | ------- | --------------------------------------------------------- |
 | `PORT`                | `8080`  | Port the server listens on                                |
 | `FRAGMENTS_LOG_LEVEL` | `info`  | One of `fatal`, `error`, `warn`, `info`, `debug`, `trace` |
+| `API_URL`             | request host | Base URL used to build the `Location` header on `POST /v1/fragments` |
+
+Auth is configured by environment too, and exactly one of the two must be present.
+`AWS_COGNITO_POOL_ID` with `AWS_COGNITO_CLIENT_ID` selects Cognito. `HTPASSWD_FILE` selects HTTP
+Basic Auth, which is refused when `NODE_ENV=production`. Setting both, or neither, stops the
+server at startup rather than letting it run with an auth story nobody chose.
+
+`API_URL` matters once the server is not the host the client typed. On EC2 the request arrives
+with the instance's own hostname, which is usually right, but behind a proxy or load balancer it
+is not, and the `Location` header would point somewhere the client cannot reach.
 
 `.env.debug` holds the development values and is committed on purpose, because it contains no
 secrets and the `dev` and `debug` scripts fail without it. Never put credentials in it.
@@ -124,10 +134,26 @@ fragments/
 │   ├── launch.json      # VSCode debugger configuration
 │   └── settings.json    # format-on-save, LF line endings, 2-space indent
 ├── eslint.config.mjs    # lint rules
-└── src/
-    ├── app.js           # express app, middleware, and routes
-    ├── logger.js        # shared pino logger instance
-    └── server.js        # starts the server, handles graceful shutdown
+├── src/
+│   ├── app.js           # express app, middleware, and routes
+│   ├── hash.js          # sha256 of a user's email, used as the fragment ownerId
+│   ├── logger.js        # shared pino logger instance
+│   ├── response.js      # success and error response shapes
+│   ├── server.js        # starts the server, handles graceful shutdown
+│   ├── auth/
+│   │   ├── auth-middleware.js  # runs a passport strategy, then hashes the email
+│   │   ├── basic-auth.js       # HTTP Basic Auth, for testing only
+│   │   ├── cognito.js          # Cognito JWT bearer tokens
+│   │   └── index.js            # picks one strategy from the environment
+│   ├── model/
+│   │   ├── fragment.js         # the Fragment class
+│   │   └── data/               # storage backends, in-memory for now
+│   └── routes/
+│       ├── index.js            # health check, mounts /v1 behind auth
+│       └── api/                # GET, GET by id and POST for fragments
+└── tests/
+    ├── .htpasswd        # test users for Basic Auth
+    └── unit/            # jest suites, one per source area
 ```
 
 ## Notes to self
