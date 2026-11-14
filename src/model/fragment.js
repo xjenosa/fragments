@@ -18,11 +18,25 @@ const {
   deleteFragment,
 } = require('./data');
 
-// The types we can store today. The spec lists markdown, html, csv, json, yaml and the
-// image types as well, but those arrive with the conversion work in a later release, and
-// claiming support for a type we cannot convert would let a client store data we then
-// cannot serve back in the formats it expects.
-const validTypes = ['text/plain'];
+// What we can store, and what each stored type can be served as.
+//
+// The original type is first in every list, and that ordering is load-bearing: Express
+// breaks content negotiation ties in the order of the array it is given, so a client that
+// accepts several formats equally gets the stored bytes rather than a conversion.
+//
+// This is a subset of the spec's table. The image types are absent, as are the
+// text/csv to application/json and application/json to application/yaml conversions.
+// Claiming a conversion we cannot perform would let a client store data we then cannot
+// serve back in the formats it was promised.
+const conversions = {
+  'text/plain': ['text/plain'],
+  'text/markdown': ['text/markdown', 'text/html', 'text/plain'],
+  'text/html': ['text/html', 'text/plain'],
+  'text/csv': ['text/csv', 'text/plain'],
+  'application/json': ['application/json', 'text/plain'],
+};
+
+const validTypes = Object.keys(conversions);
 
 class Fragment {
   constructor({ id, ownerId, created, updated, type, size = 0 }) {
@@ -160,8 +174,7 @@ class Fragment {
    * @returns {Array<string>} list of supported mime types
    */
   get formats() {
-    // No conversions exist yet, so a fragment can only be served as what it already is.
-    return [this.mimeType];
+    return conversions[this.mimeType];
   }
 
   /**
