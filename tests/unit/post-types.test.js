@@ -36,32 +36,39 @@ describe('POST /v1/fragments supported types', () => {
     expect(res.body.fragment.type).toBe('text/markdown; charset=utf-8');
   });
 
-  test.each([
-    ['image/png'],
-    ['application/yaml'],
-    ['application/octet-stream'],
-    ['text/plain-ish'],
-  ])('%s is still rejected with 415', async (type) => {
-    const res = await post('whatever', type);
+  test.each([['application/octet-stream'], ['text/plain-ish'], ['application/xml']])(
+    '%s is rejected with 415',
+    async (type) => {
+      const res = await post('whatever', type);
 
-    expect(res.statusCode).toBe(415);
-    expect(res.body.error.code).toBe(415);
-  });
+      expect(res.statusCode).toBe(415);
+      expect(res.body.error.code).toBe(415);
+    }
+  );
 });
 
 describe('Fragment.isSupportedType()', () => {
-  test.each(['text/plain', 'text/markdown', 'text/html', 'text/csv', 'application/json'])(
-    '%s is supported',
-    (type) => {
-      expect(Fragment.isSupportedType(type)).toBe(true);
-    }
-  );
+  test.each([
+    'text/plain',
+    'text/markdown',
+    'text/html',
+    'text/csv',
+    'application/json',
+    'application/yaml',
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+    'image/avif',
+    'image/gif',
+  ])('%s is supported', (type) => {
+    expect(Fragment.isSupportedType(type)).toBe(true);
+  });
 
   test('a charset does not change the answer', () => {
     expect(Fragment.isSupportedType('text/markdown; charset=utf-8')).toBe(true);
   });
 
-  test.each(['image/png', 'application/yaml', '', 'nonsense'])('%s is not supported', (type) => {
+  test.each(['application/xml', 'image/svg+xml', '', 'nonsense'])('%s is not supported', (type) => {
     expect(Fragment.isSupportedType(type)).toBe(false);
   });
 });
@@ -77,6 +84,35 @@ describe('Fragment formats', () => {
     expect(formatsFor('text/markdown')).toEqual(['text/markdown', 'text/html', 'text/plain']);
   });
 
+  test('text/csv can be served as JSON and plain text', () => {
+    expect(formatsFor('text/csv')).toEqual(['text/csv', 'text/plain', 'application/json']);
+  });
+
+  test('application/json can be served as YAML and plain text', () => {
+    expect(formatsFor('application/json')).toEqual([
+      'application/json',
+      'application/yaml',
+      'text/plain',
+    ]);
+  });
+
+  test('every image type can be served as every image type', () => {
+    const images = ['image/png', 'image/jpeg', 'image/webp', 'image/avif', 'image/gif'];
+    for (const type of images) {
+      expect([...formatsFor(type)].sort()).toEqual([...images].sort());
+    }
+  });
+
+  test('the formats array is a copy, so a caller cannot corrupt the table', () => {
+    const formats = formatsFor('text/markdown');
+    formats.sort();
+    expect(formatsFor('text/markdown')).toEqual(['text/markdown', 'text/html', 'text/plain']);
+  });
+
+  test('an image is never served as text', () => {
+    expect(formatsFor('image/png')).not.toContain('text/plain');
+  });
+
   test('the stored type is always first, so ties favour the original', () => {
     for (const type of [
       'text/plain',
@@ -84,6 +120,12 @@ describe('Fragment formats', () => {
       'text/html',
       'text/csv',
       'application/json',
+      'application/yaml',
+      'image/png',
+      'image/jpeg',
+      'image/webp',
+      'image/avif',
+      'image/gif',
     ]) {
       expect(formatsFor(type)[0]).toBe(type);
     }

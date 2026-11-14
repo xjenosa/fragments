@@ -18,22 +18,30 @@ const {
   deleteFragment,
 } = require('./data');
 
-// What we can store, and what each stored type can be served as.
+// What we can store, and what each stored type can be served as. This is section 4.5.2 of
+// the spec, in full.
 //
 // The original type is first in every list, and that ordering is load-bearing: Express
 // breaks content negotiation ties in the order of the array it is given, so a client that
-// accepts several formats equally gets the stored bytes rather than a conversion.
-//
-// This is a subset of the spec's table. The image types are absent, as are the
-// text/csv to application/json and application/json to application/yaml conversions.
-// Claiming a conversion we cannot perform would let a client store data we then cannot
-// serve back in the formats it was promised.
+// accepts several formats equally gets the stored bytes rather than a conversion. The
+// spec's table lists the image types in a fixed order instead, but the set is the same and
+// returning the original on a tie is the safer default, since it is the only
+// representation that is certainly lossless.
+
+// Every image type converts to every other, so the list is built rather than repeated.
+const imageTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/avif', 'image/gif'];
+const imageConversions = Object.fromEntries(
+  imageTypes.map((type) => [type, [type, ...imageTypes.filter((other) => other !== type)]])
+);
+
 const conversions = {
   'text/plain': ['text/plain'],
   'text/markdown': ['text/markdown', 'text/html', 'text/plain'],
   'text/html': ['text/html', 'text/plain'],
-  'text/csv': ['text/csv', 'text/plain'],
-  'application/json': ['application/json', 'text/plain'],
+  'text/csv': ['text/csv', 'text/plain', 'application/json'],
+  'application/json': ['application/json', 'application/yaml', 'text/plain'],
+  'application/yaml': ['application/yaml', 'text/plain'],
+  ...imageConversions,
 };
 
 const validTypes = Object.keys(conversions);
@@ -174,7 +182,10 @@ class Fragment {
    * @returns {Array<string>} list of supported mime types
    */
   get formats() {
-    return conversions[this.mimeType];
+    // A copy, not the table's own array. Handing out the shared array lets any caller
+    // reorder or truncate the conversion table for the whole process, and the ordering is
+    // load-bearing for content negotiation.
+    return [...conversions[this.mimeType]];
   }
 
   /**
