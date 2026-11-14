@@ -48,12 +48,16 @@ module.exports.strategy = () =>
     try {
       // Verify this JWT
       const user = await jwtVerifier.verify(token);
-      logger.debug({ user }, 'verified user token');
+      // Log only the opaque Cognito `sub`, never the email or name claims. The decoded
+      // token carries PII, and a log file is the wrong place for it.
+      logger.debug({ sub: user.sub }, 'verified user token');
 
       // Create a user, but only bother with their email
       done(null, user.email);
     } catch (err) {
-      logger.error({ err, token }, 'could not verify token');
+      // Never log the token itself. A JWT is a live bearer credential until it expires,
+      // so a log holding one is a log that can be replayed.
+      logger.error({ err }, 'could not verify token');
       done(null, false);
     }
   });
