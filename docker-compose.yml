@@ -16,6 +16,8 @@ services:
     # Build from the Dockerfile in this directory rather than pulling a published
     # image, so a local source change can be tested with --build.
     build: .
+    # Named, so `docker logs -f fragments` needs no lookup of a generated container id.
+    container_name: fragments
     environment:
       - API_URL=http://localhost:8080
       # Basic Auth rather than Cognito. The two are mutually exclusive and the
@@ -24,9 +26,15 @@ services:
       - HTPASSWD_FILE=tests/.htpasswd
       - FRAGMENTS_LOG_LEVEL=${FRAGMENTS_LOG_LEVEL:-info}
       - AWS_REGION=us-east-1
+      # Meaningless on purpose. MiniStack requires credentials to be present so the SDK
+      # will sign a request, but never verifies them, and these match the ones
+      # scripts/local-aws-setup.sh exports. Real credentials must never appear here.
+      - AWS_ACCESS_KEY_ID=test
+      - AWS_SECRET_ACCESS_KEY=test
       # Service names, not localhost. Inside the compose network each container
-      # resolves the others by service name, and localhost would be the container
-      # itself. These are unused until the S3 and DynamoDB backends land.
+      # resolves the others by service name, and localhost would be the container itself.
+      # The S3 one is what points the data strategy at MiniStack instead of real S3. The
+      # DynamoDB one is set ahead of the backend that will read it.
       - AWS_S3_ENDPOINT_URL=http://ministack:4566
       - AWS_DYNAMODB_ENDPOINT_URL=http://dynamodb-local:8000
       # Created by scripts/local-aws-setup.sh before the server can use them.
