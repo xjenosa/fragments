@@ -42,6 +42,22 @@ jobs:
       - name: Run ESLint
         run: npm run lint
 
+  # Lint the Dockerfile with Hadolint. We are about to publish this image to two
+  # registries, so it gets checked against Docker's own best practices before it leaves
+  # the build rather than after someone has pulled it.
+  dockerfile-lint:
+    name: Dockerfile Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6
+
+      # https://github.com/hadolint/hadolint-action
+      - name: Run Hadolint
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile
+
   unit-tests:
     name: Unit Tests
     runs-on: ubuntu-latest
