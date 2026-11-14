@@ -22,10 +22,37 @@ on:
       - 'v**'
 
 jobs:
-  # NOTE: this assumes the CI jobs have already passed for this commit, since we do not
-  # tag a commit until we know its build is working.
+  # The tag says a commit is good, but a tag can be pushed to any commit, so the claim is
+  # checked rather than trusted. Nothing reaches ECR until this passes.
+  integration-tests:
+    name: Integration Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6
+
+      - name: Setup node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 'lts/*'
+          cache: 'npm'
+
+      - name: Install node dependencies
+        # Dev dependencies too, because hurl is one and it runs the tests.
+        run: npm install
+
+      - name: Build Containers
+        run: docker compose up -d
+
+      - name: Setup Local AWS Resources
+        run: ./scripts/local-aws-setup.sh
+
+      - name: Run Hurl Tests
+        run: npm run test:integration
+
   aws:
     name: AWS
+    needs: integration-tests
     runs-on: ubuntu-latest
     steps:
       - name: Check out code
@@ -66,3 +93,47 @@ jobs:
         with:
           push: true
           tags: ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPO }}:${{ env.VERSION_TAG }}, ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPO }}:latest
+
+      # The task definition in git names a placeholder image. This rewrites it to the image
+      # just pushed, so the deployed task and the tag that triggered this run cannot drift
+      # apart. Environment variables are set here rather than in the file where they would
+      # have to be edited by hand for every change.
+      # https://github.com/aws-actions/amazon-ecs-render-task-definition
+      - name: Fill in the new image ID in the Amazon ECS task definition
+        id: update-task-def
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPO: fragments
+          VERSION_TAG: ${{ github.ref_name }}
+        with:
+          task-definition: fragments-definition.json
+          container-name: fragments
+          image: ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPO }}:${{ env.VERSION_TAG }}
+          # None of these is a secret. The Cognito pool and client ids are published to
+          # every visitor in the browser bundle by design, and the rest are resource names.
+          # The task's IAM role supplies AWS credentials, so none appear here.
+          # FRAGMENTS_LOG_LEVEL is info rather than debug, so CloudWatch gets structured
+          # logs that can actually be searched.
+          environment-variables: |
+            PORT=8080
+            NODE_ENV=production
+            FRAGMENTS_LOG_LEVEL=info
+            API_URL=http://fragments-lb-688967502.us-east-2.elb.amazonaws.com
+            AWS_REGION=us-east-2
+            AWS_S3_BUCKET_NAME=xjenosa-fragments
+            AWS_DYNAMODB_TABLE_NAME=fragments
+            AWS_COGNITO_POOL_ID=us-east-2_UvHnzcimi
+            AWS_COGNITO_CLIENT_ID=1gokmgcr6md8mm134m0mv588ni
+
+      # Registers the rendered definition as a new revision and asks the service to roll
+      # onto it. wait-for-service-stability means this job fails if the new task never
+      # becomes healthy, rather than reporting success for a deploy that rolled back.
+      # https://github.com/aws-actions/amazon-ecs-deploy-task-definition
+      - name: Deploy Amazon ECS task definition
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.update-task-def.outputs.task-definition }}
+          cluster: fragments-cluster
+          service: fragments-service
+          wait-for-service-stability: true
