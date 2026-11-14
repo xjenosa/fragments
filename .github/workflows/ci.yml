@@ -78,7 +78,9 @@ jobs:
 
   integration-tests:
     name: Integration Tests
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest. The hurl binary from npm links against libxml2.so.2, which
+    # Ubuntu 26.04 no longer ships, so the tests cannot even start there.
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out code
         uses: actions/checkout@v6
