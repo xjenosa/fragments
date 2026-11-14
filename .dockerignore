@@ -30,6 +30,10 @@ tests/
 # build context would be circular.
 docker-compose.yml
 
+# Helper scripts for that local stack. They talk to the mock services from outside
+# the containers, so the image has no use for them.
+scripts/
+
 # Tooling and editor configuration, none of which the server reads
 .github/
 .vscode/
